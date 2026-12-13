@@ -31,45 +31,48 @@ jobs:
           github_user_name: gabrielperina
           outputs: |
             dist/github-contribution-grid-snake-dark.svg?color_snake=%23A88B63&color_dots=%230D0B0D,%23301820,%235A202D,%238F2638,%23C44854&color_dot_border=%230D0B0D
+            dist/github-contribution-grid-snake-light.svg?color_snake=%238E2438&color_dots=%23F7F4F1,%23E9DDE0,%23D8BEC3,%23B77F89,%238E2438&color_dot_border=%23F7F4F1
 
-      # 2) Remove do arquivo a barra de progresso que o snk desenha sob a grade
-      #    (a "linha" que aparece conforme a cobra come os quadrados).
-      #    Para manter a barra, basta apagar este passo.
-      - name: Remover barra de progresso da cobrinha
+      # 2) Remove a barra de progresso das duas versões da cobrinha.
+      - name: Remover barras de progresso das animações
         run: |
           node --input-type=module - <<'EOF'
-          import { readFileSync, writeFileSync } from "node:fs";
+          import { readFileSync, writeFileSync, existsSync } from "node:fs";
 
-          const file = "dist/github-contribution-grid-snake-dark.svg";
-          let svg = readFileSync(file, "utf8");
+          for (const file of [
+            "dist/github-contribution-grid-snake-dark.svg",
+            "dist/github-contribution-grid-snake-light.svg",
+          ]) {
+            if (!existsSync(file)) throw new Error(`Arquivo não encontrado: ${file}`);
+            let svg = readFileSync(file, "utf8");
 
-          // The progress bar is a set of <rect class="u ..."> drawn under the grid.
-          const bars = [...svg.matchAll(/<rect class="u [^"]*"[^>]*\sy="([\d.]+)"[^>]*\/>/g)];
-          if (bars.length === 0) {
-            console.log("Nenhuma barra de progresso encontrada.");
-            process.exit(0);
+            // The progress bar is a set of <rect class="u ..."> drawn under the grid.
+            const bars = [...svg.matchAll(/<rect class="u [^"]*"[^>]*\sy="([\d.]+)"[^>]*\/>/g)];
+            if (bars.length === 0) {
+              console.log(`Nenhuma barra de progresso encontrada em ${file}.`);
+              continue;
+            }
+            const barY = Math.min(...bars.map((m) => Number(m[1])));
+
+            svg = svg
+              .replace(/<rect class="u [^"]*"[^>]*\/>/g, "")
+              .replace(/@keyframes u[0-9a-z]+\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, "")
+              .replace(/\.u\.u[0-9a-z]+\{[^{}]*\}/g, "")
+              .replace(/\.u\{[^{}]*\}/g, "");
+
+            // Shrink the canvas so no empty band is left where the bar was.
+            const [, vx, vy, vw] = svg.match(/viewBox="([-\d.]+) ([-\d.]+) ([\d.]+) ([\d.]+)"/);
+            const h = barY - Number(vy);
+            svg = svg.replace(/<svg[^>]*>/, (tag) =>
+              tag.replace(/viewBox="[^"]*"/, `viewBox="${vx} ${vy} ${vw} ${h}"`).replace(/\sheight="[^"]*"/, ` height="${h}"`),
+            );
+
+            if (/class="u /.test(svg) || /\.u[{.]/.test(svg)) {
+              throw new Error(`A barra de progresso não foi removida por completo em ${file}.`);
+            }
+            writeFileSync(file, svg);
+            console.log(`Barra removida de ${file} (${bars.length} blocos). Altura final: ${h}px.`);
           }
-          const barY = Math.min(...bars.map((m) => Number(m[1])));
-
-          svg = svg
-            .replace(/<rect class="u [^"]*"[^>]*\/>/g, "")
-            .replace(/@keyframes u[0-9a-z]+\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, "")
-            .replace(/\.u\.u[0-9a-z]+\{[^{}]*\}/g, "")
-            .replace(/\.u\{[^{}]*\}/g, "");
-
-          // Shrink the canvas so no empty band is left where the bar used to be.
-          const [, vx, vy, vw] = svg.match(/viewBox="([-\d.]+) ([-\d.]+) ([\d.]+) ([\d.]+)"/);
-          const h = barY - Number(vy);
-          svg = svg.replace(/<svg[^>]*>/, (tag) =>
-            tag.replace(/viewBox="[^"]*"/, `viewBox="${vx} ${vy} ${vw} ${h}"`).replace(/\sheight="[^"]*"/, ` height="${h}"`),
-          );
-
-          if (/class="u /.test(svg) || /\.u[{.]/.test(svg)) {
-            console.error("A barra de progresso não foi removida por completo.");
-            process.exit(1);
-          }
-          writeFileSync(file, svg);
-          console.log(`Barra de progresso removida (${bars.length} blocos). Altura final: ${h}px.`);
           EOF
 
       # 3) Gera o gráfico de atividade (substitui o serviço externo que saiu do ar).
@@ -172,7 +175,30 @@ jobs:
           console.log(`Gráfico de atividade gerado: ${days.length} dias, ${total} contribuições, pico ${max}.`);
           EOF
 
-      # 4) Publica os SVGs na branch output.
+      # 4) Cria a versão clara do gráfico, preservando a geometria e animações.
+      - name: Gerar versão clara do gráfico de atividade
+        run: |
+          node --input-type=module - <<'EOF'
+          import { readFileSync, writeFileSync } from "node:fs";
+
+          const dark = readFileSync("dist/github-activity-graph.svg", "utf8");
+          const palette = new Map([
+            ["#0D0B0D", "#F7F4F1"],
+            ["#301820", "#E9DDE0"],
+            ["#5A202D", "#CDB6BA"],
+            ["#8F2638", "#8E2438"],
+            ["#C44854", "#A83249"],
+            ["#A88B63", "#76552F"],
+            ["#E8E1DC", "#342A2F"],
+            ["#8A7D74", "#766C68"],
+          ]);
+          let light = dark;
+          for (const [from, to] of palette) light = light.replaceAll(from, to);
+          writeFileSync("dist/github-activity-graph-light.svg", light);
+          console.log("Gráfico de atividade em tema claro gerado.");
+          EOF
+
+      # 5) Publica os SVGs na branch output.
       - name: Publicar animação
         uses: crazy-max/ghaction-github-pages@v5
         with:
